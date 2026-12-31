@@ -92,7 +92,7 @@ jobs:
       - name: Test the image, without the tests that download slides
         run: >
           docker run --rm --network none "${IMAGE}:test"
-          pytest tests -v -p no:cacheprovider -k "library or vmic"
+          pytest tests -v -p no:cacheprovider -k "library or vmic or motic"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.ref_type == 'tag'
         with:

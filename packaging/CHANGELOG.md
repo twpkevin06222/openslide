@@ -3,6 +3,11 @@
 Changes to the patched `openslide-bin` wheel. The changes in OpenSlide itself
 are in the `CHANGELOG.md` at the root of the repository.
 
+## Unreleased
+
+- Motic (`.mdsx` and `.mds`) support.
+- Fixed: opening a PreciPoint VMIC file could read past the end of a buffer.
+
 ## 4.0.1+vmic.2
 
 - The Docker image is also published to GitHub Packages, as
