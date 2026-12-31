@@ -113,8 +113,8 @@ Task Order No. HHSN26110071 under Contract No. HHSN261201500003l.
 
 ## Installing as a Python package (`openslide_bin`)
 
-This branch adds the PreciPoint VMIC driver and fixes for Ventana BIF
-(DP 200 slides, tile placement) on top of OpenSlide 4.0.1.  To use
+This branch adds the PreciPoint VMIC and Motic MDSX/MDS drivers and fixes for
+Ventana BIF (DP 200 slides, tile placement) on top of OpenSlide 4.0.1.  To use
 those changes from Python without compiling OpenSlide on every machine,
 `packaging/` builds a self-contained wheel that
 [openslide-python](https://github.com/openslide/openslide-python) picks up
@@ -127,12 +127,12 @@ patches above.  It takes the `openslide-bin` distribution name so that
 `openslide-python` finds it, with a `+vmic` local version marking it as a
 local build and keeping it un-uploadable to PyPI.
 
-Note that `4.0.1+vmic.1` sorts *below* upstream's `4.0.1.1` under PEP 440, so
+Note that `4.0.1+vmic.2` sorts *below* upstream's `4.0.1.1` under PEP 440, so
 `pip install -U openslide-bin` would silently replace this build with the
 unpatched upstream wheel.  Pin it in your requirements:
 
 ```
-openslide-bin == 4.0.1+vmic.1
+openslide-bin == 4.0.1+vmic.2
 ```
 
 Installing `openslide-python` on its own will not pull in upstream
@@ -148,11 +148,14 @@ The format changes in this branch build on work by others:
   [`dp200-support-with-tests`][pathai-dp200] branch of OpenSlide.
 - **PreciPoint VMIC driver** — based on
   [openslide-vmic][markus-vmic] by Markus-PP.
+- **Motic MDSX and MDS driver** — based on [upstream PR 624][motic-pr] by
+  peterchen183.
 
-Thanks to both for publishing their work.
+Thanks to all for publishing their work.
 
 [pathai-dp200]: https://github.com/Path-AI/openslide/tree/dp200-support-with-tests
 [markus-vmic]: https://github.com/Markus-PP/openslide-vmic
+[motic-pr]: https://github.com/openslide/openslide/pull/624
 
 ### Requirements
 
@@ -212,7 +215,7 @@ transitive shared libraries.  The result lands in
 `packaging/wheelhouse/`:
 
 ```
-openslide_bin-4.0.1+vmic.1-py3-none-manylinux_2_38_x86_64.whl
+openslide_bin-4.0.1+vmic.2-py3-none-manylinux_2_38_x86_64.whl
 ```
 
 ### Installing
@@ -265,7 +268,8 @@ against the SHA-256 in the site's `index.json`, and then:
 
 Olympus is listed on the site but has no driver in OpenSlide 4.0.1, so it
 is reported as skipped and not downloaded.
-PreciPoint VMIC has no public test slide, so the suite generates a small one.
+PreciPoint VMIC and Motic MDSX and MDS have no public test slides, so the suite
+generates small ones.
 
 Run it from an environment with the wheel installed:
 
@@ -334,13 +338,14 @@ Set the version in `packaging/pyproject.toml` and
 where the version has `+`:
 
 ```
-git tag v4.0.1-vmic.1
-git push origin v4.0.1-vmic.1
+git tag v4.0.1-vmic.2
+git push origin v4.0.1-vmic.2
 ```
 
 This builds the wheel, tests it in the Docker image, pushes the image to
-`wteng27/patched_openslide:v4.0.1-vmic.1`, and creates a GitHub release with
-the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
+`wteng27/patched_openslide:v4.0.1-vmic.2` on Docker Hub and
+`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic.2`, and creates a GitHub
+release with the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
 
 ### Portability
 

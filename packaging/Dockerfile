@@ -12,6 +12,9 @@
 
 FROM ubuntu:24.04
 
+# Links the image to the repository in GitHub Packages.
+LABEL org.opencontainers.image.source=https://github.com/twpkevin06222/openslide
+
 # python3 is 3.12 on 24.04.  The wheel bundles everything except the
 # libraries manylinux assumes are present: glib and the X11 client libraries.
 RUN apt-get update \

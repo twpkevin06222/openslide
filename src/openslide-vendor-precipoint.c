@@ -494,8 +494,8 @@ static void dzz_find_indices(struct dzinfo *dzi, zip_t *z,
     const char *fname = zip_get_name(z, i, ZIP_FL_ENC_RAW);
     if (!fname) { continue; }
 
-    if (memcmp(fname, prefix1, plen) != 0 &&
-        memcmp(fname, prefix2, plen) != 0) {
+    if (!g_str_has_prefix(fname, prefix1) &&
+        !g_str_has_prefix(fname, prefix2)) {
       continue;
     }
 
