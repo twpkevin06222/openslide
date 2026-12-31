@@ -4,7 +4,7 @@ Downloads one slide per scanner format from the OpenSlide test-data site,
 verifies it against the published SHA-256, and exercises the
 openslide-python API on it.  Downloads are cached across runs in
 $OPENSLIDE_TESTDATA_DIR (default ~/.cache/openslide-testdata); the full set
-is about 2.3 GB.
+is more than 2.3 GB.
 
     pip install packaging/wheelhouse/openslide_bin-*.whl openslide-python pytest
     pytest packaging/tests -v
@@ -12,6 +12,7 @@ is about 2.3 GB.
 """
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from PIL import Image, ImageChops
 
 import openslide
 import openslide.lowlevel
@@ -103,10 +105,18 @@ CASES = [
     ),
     Case("Ventana/Ventana-1.bif", "ventana"),
     Case("Zeiss/Zeiss-5-SlidePreview-Zstd0.czi", "zeiss"),
-    # Listed on the site but without a driver in OpenSlide 4.0.
-    Case("Argos/Argos-1.avs", None, skip="no Argos driver in OpenSlide 4.0"),
-    Case("Huron/Huron-1.tif", None, skip="no Huron driver in OpenSlide 4.0"),
-    Case("Olympus/OS-2.zip", None, skip="no Olympus VSI driver in OpenSlide 4.0"),
+    Case(
+        "Argos/Argos-1.avs",
+        "argos",
+        quickhash="3f20ce64780d5aae7eeca05cfb29c6415f2a238950f7b981d982bcbb6f2d95d7",
+    ),
+    Case(
+        "Huron/Huron-1.tif",
+        "huron",
+        quickhash="4648281e2c9e10ecbbc4b5674f9f12b598142cabdff8c6408ceacadc9b8be896",
+    ),
+    # Listed on the site but without a driver in OpenSlide 4.0.1.
+    Case("Olympus/OS-2.zip", None, skip="no Olympus VSI driver in OpenSlide 4.0.1"),
 ]
 
 
@@ -172,6 +182,54 @@ def test_library_comes_from_openslide_bin():
     lib = Path(openslide.lowlevel._lib._name).resolve()
     assert lib.parent == Path(openslide_bin.__file__).parent.resolve()
     assert openslide.__library_version__.startswith("4.")
+
+
+def _jpeg(image):
+    buf = io.BytesIO()
+    image.save(buf, "JPEG", quality=95)
+    return buf.getvalue()
+
+
+def test_vmic(tmp_path):
+    """There is no public VMIC slide, so generate one."""
+    size, tile = (600, 400), 256
+    source = Image.radial_gradient("L").resize(size).convert("RGB")
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr(
+            "slide.dzi",
+            f'<Image PixelPerMicron="4" TileSize="{tile}" Overlap="0" Format="jpg">'
+            f'<Size Width="{size[0]}" Height="{size[1]}"/></Image>',
+        )
+        z.writestr(
+            "VMCF/config.osc",
+            '<ObjectScanConfig><Objective Magnification="20"/></ObjectScanConfig>',
+        )
+        z.writestr("VMCF/overview.jpg", _jpeg(source.resize((60, 40))))
+        level = source
+        for n in range((max(size) - 1).bit_length(), -1, -1):
+            w, h = level.size
+            for y in range(0, h, tile):
+                for x in range(0, w, tile):
+                    box = (x, y, min(x + tile, w), min(y + tile, h))
+                    z.writestr(
+                        f"slide_files/{n}/{x // tile}_{y // tile}.jpg",
+                        _jpeg(level.crop(box)),
+                    )
+            level = level.resize(((w + 1) // 2, (h + 1) // 2))
+    path = tmp_path / "slide.vmic"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Image.vmici", inner.getvalue())
+
+    with OpenSlide(path) as slide:
+        assert slide.properties[openslide.PROPERTY_NAME_VENDOR] == "PreciPoint"
+        assert slide.properties[openslide.PROPERTY_NAME_OBJECTIVE_POWER] == "20"
+        assert float(slide.properties[openslide.PROPERTY_NAME_MPP_X]) == 0.25
+        assert slide.level_dimensions == ((600, 400), (300, 200), (150, 100))
+        assert slide.associated_images["macro"].size == (60, 40)
+        region = slide.read_region((0, 0), 0, size).convert("RGB")
+        diff = ImageChops.difference(region, source)
+        assert max(high for _, high in diff.getextrema()) < 16
 
 
 def test_slide(case_slide):

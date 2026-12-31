@@ -6,14 +6,12 @@ option(
 option(
   'test',
   type : 'feature',
-  value : 'auto',
   yield : true,
   description : 'Build tests',
 )
 option(
   'doc',
   type : 'feature',
-  value : 'auto',
   yield : true,
   description : 'Enable building documentation (requires Doxygen)',
 )
@@ -28,12 +26,6 @@ option(
   type : 'boolean',
   value : false,
   description : 'For test suite; do not use',
-)
-option(
-  '_nonatomic_cloexec',
-  type : 'boolean',
-  value : false,
-  description : 'For CI; do not use',
 )
 option(
   '_sanitize',

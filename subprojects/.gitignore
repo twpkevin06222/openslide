@@ -1,6 +1,5 @@
 /libdicom-*
 /uthash-*
 
-/packagecache
-
 /.wraplock
+/packagecache

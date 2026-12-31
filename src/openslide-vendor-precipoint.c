@@ -38,7 +38,6 @@
 #include "openslide-decode-xml.h"
 #include "openslide-decode-jpeg.h"
 #include "openslide-decode-zip.h"
-#include "openslide-hash.h"
 
 #include <glib.h>
 #include <string.h>

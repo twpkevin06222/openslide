@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openslide-bin"
-version = "4.0.0+vmic.1"
+version = "4.0.1+vmic.1"
 description = "Binary build of OpenSlide (local build, patched for PreciPoint VMIC + Ventana BIF/DICOM fixes)"
 requires-python = ">=3.9"
 classifiers = [

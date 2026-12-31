@@ -33,7 +33,7 @@ fi
 export PATH="$VENV/bin:$PATH"
 
 # 2. Build OpenSlide. libdicom comes from subprojects/libdicom.wrap
-#    (>=1.2.0, needed by the DICOM concatenation fix); everything else
+#    (>=1.3.0); everything else
 #    comes from system dev packages.
 rm -rf "$BUILD" "$STAGE"
 meson setup "$BUILD" "$SRC" \
