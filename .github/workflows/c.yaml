@@ -3,8 +3,8 @@ name: C
 on:
   push:
     branches: [main]
-    # v*-vmic.* tags are released by release.yml
-    tags: ["*", "!v*-vmic.*"]
+    # v*-vmic* tags are released by release.yml
+    tags: ["*", "!v*-vmic*"]
   pull_request:
     branches: [main]
 

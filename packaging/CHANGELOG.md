@@ -3,7 +3,7 @@
 Changes to the patched `openslide-bin` wheel. The changes in OpenSlide itself
 are in the `CHANGELOG.md` at the root of the repository.
 
-## Unreleased
+## 4.0.1+vmic.mds.mdsx
 
 - Motic (`.mdsx` and `.mds`) support.
 - Fixed: opening a PreciPoint VMIC file could read past the end of a buffer.
