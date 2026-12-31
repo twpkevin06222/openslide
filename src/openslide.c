@@ -55,6 +55,7 @@ static const struct _openslide_format *formats[] = {
   &_openslide_format_philips_tiff,
   &_openslide_format_ventana,
   &_openslide_format_precipoint_vmic,
+  &_openslide_format_motic_mdsx,
   &_openslide_format_generic_tiff,
   NULL,
 };

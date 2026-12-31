@@ -113,8 +113,8 @@ Task Order No. HHSN26110071 under Contract No. HHSN261201500003l.
 
 ## Installing as a Python package (`openslide_bin`)
 
-This branch adds the PreciPoint VMIC driver and fixes for Ventana BIF
-(DP 200 slides, tile placement) on top of OpenSlide 4.0.1.  To use
+This branch adds the PreciPoint VMIC and Motic MDSX drivers and fixes for
+Ventana BIF (DP 200 slides, tile placement) on top of OpenSlide 4.0.1.  To use
 those changes from Python without compiling OpenSlide on every machine,
 `packaging/` builds a self-contained wheel that
 [openslide-python](https://github.com/openslide/openslide-python) picks up
@@ -148,11 +148,13 @@ The format changes in this branch build on work by others:
   [`dp200-support-with-tests`][pathai-dp200] branch of OpenSlide.
 - **PreciPoint VMIC driver** — based on
   [openslide-vmic][markus-vmic] by Markus-PP.
+- **Motic MDSX driver** — based on [upstream PR 624][motic-pr] by peterchen183.
 
-Thanks to both for publishing their work.
+Thanks to all for publishing their work.
 
 [pathai-dp200]: https://github.com/Path-AI/openslide/tree/dp200-support-with-tests
 [markus-vmic]: https://github.com/Markus-PP/openslide-vmic
+[motic-pr]: https://github.com/openslide/openslide/pull/624
 
 ### Requirements
 
@@ -265,7 +267,8 @@ against the SHA-256 in the site's `index.json`, and then:
 
 Olympus is listed on the site but has no driver in OpenSlide 4.0.1, so it
 is reported as skipped and not downloaded.
-PreciPoint VMIC has no public test slide, so the suite generates a small one.
+PreciPoint VMIC and Motic MDSX have no public test slides, so the suite
+generates small ones.
 
 Run it from an environment with the wheel installed:
 

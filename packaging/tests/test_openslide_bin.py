@@ -11,11 +11,13 @@ is more than 2.3 GB.
     pytest packaging/tests -v -k "aperio or mirax"   # just the small ones
 """
 
+import base64
 import hashlib
 import io
 import json
 import os
 import shutil
+import struct
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -230,6 +232,98 @@ def test_vmic(tmp_path):
         region = slide.read_region((0, 0), 0, size).convert("RGB")
         diff = ImageChops.difference(region, source)
         assert max(high for _, high in diff.getextrema()) < 16
+
+
+@pytest.mark.parametrize("encode", [bytes, base64.b64encode], ids=["plain", "base64"])
+def test_motic(tmp_path, encode):
+    """There is no public Motic MDSX slide, so generate one."""
+    size, tile = (600, 400), 256
+    source = Image.radial_gradient("L").resize(size).convert("RGB")
+    # The last level is scaled to fit one tile, not by a power of 2.
+    scales = (1, 0.5, 0.426667)
+    levels, layers = [], ""
+    for n, scale in enumerate(scales):
+        w, h = round(size[0] * scale), round(size[1] * scale)
+        cols, rows = -(-w // tile), -(-h // tile)
+        padded = Image.new("RGB", (cols * tile, rows * tile), "white")
+        padded.paste(source.resize((w, h)))
+        levels.append(
+            [
+                _jpeg(padded.crop((x, y, x + tile, y + tile)))
+                for y in range(0, rows * tile, tile)
+                for x in range(0, cols * tile, tile)
+            ]
+        )
+        layers += (
+            f'<Layer{n}><Rows value="{rows}"/><Cols value="{cols}"/>'
+            f'<Scale value="{scale:.6f}"/></Layer{n}>'
+        )
+
+    def xml(body):
+        text = f'<?xml version="1.0" encoding="utf-16" ?>{body}\r\n'
+        return encode(text.encode("utf-16-le") + bytes(64))
+
+    tables = [
+        [xml("<MoticDigitalSlide/>")],
+        [
+            xml(
+                '<Property><ScanObjective value="40"/><Scale value="0.25"/>'
+                '<Barcode value="B1"/><scan.ScanPath value="D:\\\u5207\u7247.mdsx"/>'
+                "</Property>"
+            )
+        ],
+        [_jpeg(source.resize((60, 40)))],
+        [_jpeg(source.resize((30, 20)))],
+        [
+            xml(
+                "<MoticDigitalSlideImage><Property/><ImageMatrix>"
+                f'<Width value="{size[0]}"/><Height value="{size[1]}"/>'
+                f'<CellWidth value="{tile}"/><CellHeight value="{tile}"/>'
+                f'<LayerCount value="{len(scales)}"/>{layers}'
+                "</ImageMatrix></MoticDigitalSlideImage>"
+            )
+        ],
+        *levels,
+    ]
+    keys = [
+        100,
+        101,
+        102,
+        103,
+        104,
+        *(105 | n << 16 for n in range(len(levels))),
+    ]
+    table_offset = 84 + 16 * len(tables)
+    blob_offset = table_offset + sum(4 + 10 * len(t) for t in tables)
+    directory = table_data = blob_data = b""
+    for key, blobs in zip(keys, tables, strict=True):
+        directory += struct.pack(
+            "<4I", key, 0, table_offset + len(table_data), 4 + 10 * len(blobs)
+        )
+        table_data += struct.pack("<I", len(blobs))
+        for blob in blobs:
+            table_data += struct.pack(
+                "<HII", 0, blob_offset + len(blob_data), len(blob)
+            )
+            blob_data += blob
+    path = tmp_path / "slide.mdsx"
+    path.write_bytes(b"BKIO".ljust(84, b"\0") + directory + table_data + blob_data)
+
+    with OpenSlide(path) as slide:
+        props = slide.properties
+        assert props[openslide.PROPERTY_NAME_VENDOR] == "motic"
+        assert props[openslide.PROPERTY_NAME_OBJECTIVE_POWER] == "40"
+        assert float(props[openslide.PROPERTY_NAME_MPP_X]) == 0.25
+        assert props["openslide.barcode"] == "B1"
+        assert props["motic.scan.ScanPath"] == "D:\\\u5207\u7247.mdsx"
+        assert slide.level_dimensions == ((600, 400), (300, 200), (256, 171))
+        assert slide.level_downsamples == pytest.approx((1, 2, 1 / 0.426667))
+        assert slide.associated_images["macro"].size == (60, 40)
+        assert slide.associated_images["label"].size == (30, 20)
+        for level, dimensions in enumerate(slide.level_dimensions):
+            region = slide.read_region((0, 0), level, dimensions).convert("RGB")
+            diff = ImageChops.difference(region, source.resize(dimensions))
+            assert max(high for _, high in diff.getextrema()) < 16
 
 
 def test_slide(case_slide):
