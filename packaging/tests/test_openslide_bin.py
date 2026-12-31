@@ -4,7 +4,7 @@ Downloads one slide per scanner format from the OpenSlide test-data site,
 verifies it against the published SHA-256, and exercises the
 openslide-python API on it.  Downloads are cached across runs in
 $OPENSLIDE_TESTDATA_DIR (default ~/.cache/openslide-testdata); the full set
-is about 2.3 GB.
+is more than 2.3 GB.
 
     pip install packaging/wheelhouse/openslide_bin-*.whl openslide-python pytest
     pytest packaging/tests -v
@@ -103,10 +103,18 @@ CASES = [
     ),
     Case("Ventana/Ventana-1.bif", "ventana"),
     Case("Zeiss/Zeiss-5-SlidePreview-Zstd0.czi", "zeiss"),
-    # Listed on the site but without a driver in OpenSlide 4.0.
-    Case("Argos/Argos-1.avs", None, skip="no Argos driver in OpenSlide 4.0"),
-    Case("Huron/Huron-1.tif", None, skip="no Huron driver in OpenSlide 4.0"),
-    Case("Olympus/OS-2.zip", None, skip="no Olympus VSI driver in OpenSlide 4.0"),
+    Case(
+        "Argos/Argos-1.avs",
+        "argos",
+        quickhash="3f20ce64780d5aae7eeca05cfb29c6415f2a238950f7b981d982bcbb6f2d95d7",
+    ),
+    Case(
+        "Huron/Huron-1.tif",
+        "huron",
+        quickhash="4648281e2c9e10ecbbc4b5674f9f12b598142cabdff8c6408ceacadc9b8be896",
+    ),
+    # Listed on the site but without a driver in OpenSlide 4.0.1.
+    Case("Olympus/OS-2.zip", None, skip="no Olympus VSI driver in OpenSlide 4.0.1"),
 ]
 
 

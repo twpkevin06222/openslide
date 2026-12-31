@@ -10,8 +10,10 @@ from multiple vendors.
 OpenSlide can read brightfield whole slide images in [several formats][]:
 
 * [Aperio][] (`.svs`, `.tif`)
+* [ARGOS][] (`.avs`)
 * [DICOM][] (`.dcm`)
 * [Hamamatsu][] (`.ndpi`, `.vms`, `.vmu`)
+* [Huron][] (`.tif`)
 * [Leica][] (`.scn`)
 * [MIRAX][] (`.mrxs`)
 * [Philips][] (`.tiff`)
@@ -26,8 +28,10 @@ associated images such as a slide label and thumbnail.
 
 [several formats]: https://openslide.org/formats/
 [Aperio]: https://openslide.org/formats/aperio/
+[ARGOS]: https://openslide.org/formats/argos/
 [DICOM]: https://openslide.org/formats/dicom/
 [Hamamatsu]: https://openslide.org/formats/hamamatsu/
+[Huron]: https://openslide.org/formats/huron/
 [Leica]: https://openslide.org/formats/leica/
 [MIRAX]: https://openslide.org/formats/mirax/
 [Philips]: https://openslide.org/formats/philips/
@@ -64,12 +68,12 @@ more details.
 
 To build OpenSlide, you will need:
 
+- GCC or Clang
 - Meson
 - cairo ≥ 1.2
-- GDK-PixBuf
 - glib ≥ 2.56
-- libdicom ≥ 1.2.0 (automatically built if missing)
-- libjpeg
+- libdicom ≥ 1.3 (automatically built if missing)
+- libjpeg-turbo ≥ 1.3 or libjpeg ≥ 9c
 - libpng
 - libtiff ≥ 4.0
 - libxml2
@@ -110,7 +114,7 @@ Task Order No. HHSN26110071 under Contract No. HHSN261201500003l.
 ## Installing as a Python package (`openslide_bin`)
 
 This branch adds the PreciPoint VMIC driver and fixes for Ventana BIF
-(DP 200 slides, tile placement) and DICOM concatenated instances.  To use
+(DP 200 slides, tile placement) on top of OpenSlide 4.0.1.  To use
 those changes from Python without compiling OpenSlide on every machine,
 `packaging/` builds a self-contained wheel that
 [openslide-python](https://github.com/openslide/openslide-python) picks up
@@ -123,12 +127,12 @@ patches above.  It takes the `openslide-bin` distribution name so that
 `openslide-python` finds it, with a `+vmic` local version marking it as a
 local build and keeping it un-uploadable to PyPI.
 
-Note that `4.0.0+vmic.1` sorts *below* upstream's `4.0.1` under PEP 440, so
+Note that `4.0.1+vmic.1` sorts *below* upstream's `4.0.1.1` under PEP 440, so
 `pip install -U openslide-bin` would silently replace this build with the
 unpatched upstream wheel.  Pin it in your requirements:
 
 ```
-openslide-bin == 4.0.0+vmic.1
+openslide-bin == 4.0.1+vmic.1
 ```
 
 Installing `openslide-python` on its own will not pull in upstream
@@ -188,7 +192,7 @@ Debian/Ubuntu:
 ```
 sudo apt install -y build-essential pkg-config zlib1g-dev libzstd-dev \
     libjpeg-turbo8-dev libpng-dev libopenjp2-7-dev libtiff-dev \
-    libglib2.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxml2-dev \
+    libglib2.0-dev libcairo2-dev libxml2-dev \
     libsqlite3-dev libzip-dev
 ```
 
@@ -208,7 +212,7 @@ transitive shared libraries.  The result lands in
 `packaging/wheelhouse/`:
 
 ```
-openslide_bin-4.0.0+vmic.1-py3-none-manylinux_2_38_x86_64.whl
+openslide_bin-4.0.1+vmic.1-py3-none-manylinux_2_38_x86_64.whl
 ```
 
 ### Installing
@@ -225,7 +229,7 @@ Verify:
 
 ```
 $ python -c "import openslide; print(openslide.__library_version__)"
-4.0.0
+4.0.1
 ```
 
 ### Testing
@@ -246,10 +250,12 @@ against the SHA-256 in the site's `index.json`, and then:
 | Format | Slide | Quickhash checked |
 | --- | --- | --- |
 | Aperio | `CMU-1-Small-Region.svs` | yes |
+| Argos | `Argos-1.avs` | yes |
 | DICOM | `JP2K-33003-1.zip` | yes |
 | Generic TIFF | `CMU-1.tiff` | yes |
 | Hamamatsu NDPI | `CMU-1.ndpi` | yes |
 | Hamamatsu VMS | `CMU-1.zip` | yes |
+| Huron | `Huron-1.tif` | yes |
 | Leica | `Leica-1.scn` | yes |
 | MIRAX | `CMU-1-Saved-1_16.zip` | yes |
 | Philips TIFF | `Philips-4.tiff` | yes |
@@ -257,8 +263,8 @@ against the SHA-256 in the site's `index.json`, and then:
 | Ventana | `Ventana-1.bif` | no |
 | Zeiss CZI | `Zeiss-5-SlidePreview-Zstd0.czi` | no |
 
-Argos, Huron and Olympus are listed on the site but have no driver in
-OpenSlide 4.0, so they are reported as skipped and not downloaded.
+Olympus is listed on the site but has no driver in OpenSlide 4.0.1, so it
+is reported as skipped and not downloaded.
 PreciPoint VMIC has no public test slide and is not covered.
 
 Run it from an environment with the wheel installed:
@@ -268,7 +274,7 @@ pip install packaging/wheelhouse/openslide_bin-*.whl openslide-python pytest
 pytest packaging/tests -v
 ```
 
-The full set is about 2.3 GB.  Downloads are cached in
+The full set is more than 2.3 GB.  Downloads are cached in
 `~/.cache/openslide-testdata` (override with `OPENSLIDE_TESTDATA_DIR`), so
 only the first run pays for them.  To run a quick subset:
 
