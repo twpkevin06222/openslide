@@ -265,7 +265,7 @@ against the SHA-256 in the site's `index.json`, and then:
 
 Olympus is listed on the site but has no driver in OpenSlide 4.0.1, so it
 is reported as skipped and not downloaded.
-PreciPoint VMIC has no public test slide and is not covered.
+PreciPoint VMIC has no public test slide, so the suite generates a small one.
 
 Run it from an environment with the wheel installed:
 
@@ -324,6 +324,23 @@ docker run --rm -v ~/.cache/openslide-testdata:/testdata:ro \
     openslide-bin-test pytest tests -v -k "Aperio or Ventana"
 docker run --rm -it openslide-bin-test python
 ```
+
+### Releasing
+
+`.github/workflows/release.yml` publishes a version when its tag is pushed.
+Set the version in `packaging/pyproject.toml` and
+`packaging/openslide_bin/__init__.py`, add a section to
+`packaging/CHANGELOG.md`, merge to `dev`, then tag that commit, with `-`
+where the version has `+`:
+
+```
+git tag v4.0.1-vmic.1
+git push origin v4.0.1-vmic.1
+```
+
+This builds the wheel, tests it in the Docker image, pushes the image to
+`wteng27/patched_openslide:v4.0.1-vmic.1`, and creates a GitHub release with
+the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
 
 ### Portability
 

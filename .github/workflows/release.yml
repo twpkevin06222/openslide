@@ -1,0 +1,112 @@
+name: Release patched openslide-bin
+
+# Push a tag such as v4.0.1-vmic.1 on dev to publish that version: the wheel as
+# a GitHub release, and the image as wteng27/patched_openslide:v4.0.1-vmic.1.
+# Needs the repository secret DOCKERHUB_TOKEN, a Docker Hub access token of
+# wteng27 with write access.  Pull requests build and test without publishing.
+
+on:
+  push:
+    tags: ["v*-vmic.*"]
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: wteng27/patched_openslide
+
+jobs:
+  build:
+    name: Build wheel
+    runs-on: ubuntu-24.04 # sets the oldest glibc the wheel supports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the next step needs origin/dev
+      - name: Check the tagged commit is on dev
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/dev; then
+            echo "::error::tag ${GITHUB_REF_NAME} is not on dev"
+            exit 1
+          fi
+      - name: Check the tag matches the package version
+        if: github.ref_type == 'tag'
+        run: |
+          # v4.0.1-vmic.1 -> 4.0.1+vmic.1 ("+" is not allowed in image tags)
+          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/')
+          if ! grep -Fx "version = \"${version}\"" packaging/pyproject.toml ||
+              ! grep -Fx "__version__ = '${version}'" packaging/openslide_bin/__init__.py; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the version in packaging/"
+            exit 1
+          fi
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config python3-venv \
+            zlib1g-dev libzstd-dev libjpeg-turbo8-dev libpng-dev \
+            libopenjp2-7-dev libtiff-dev libglib2.0-dev libcairo2-dev \
+            libxml2-dev libsqlite3-dev libzip-dev
+      - run: ./packaging/build-wheel.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel
+          path: packaging/wheelhouse/*.whl
+          if-no-files-found: error
+
+  docker:
+    name: Docker image
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel
+          path: packaging/wheelhouse
+      - run: docker build -t "${IMAGE}:test" packaging
+      # The other tests download slides from a site that is often unreachable.
+      - name: Test the image, without the tests that download slides
+        run: >
+          docker run --rm --network none "${IMAGE}:test"
+          pytest tests -v -p no:cacheprovider -k "library or vmic"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.ref_type == 'tag'
+        with:
+          username: wteng27
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push the image
+        if: github.ref_type == 'tag'
+        run: |
+          docker tag "${IMAGE}:test" "${IMAGE}:${GITHUB_REF_NAME}"
+          docker push "${IMAGE}:${GITHUB_REF_NAME}"
+
+  github-release:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: docker
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel
+          path: dist
+      - name: Take the release notes from packaging/CHANGELOG.md
+        run: |
+          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/')
+          # The section from "## <version>" up to the next "## " heading.
+          awk -v v="${version}" '/^## / { if (found) exit; if ($2 == v) { found = 1; next } } found' \
+            packaging/CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::no '## ${version}' section in packaging/CHANGELOG.md"
+            exit 1
+          fi
+          gh release create "${GITHUB_REF_NAME}" dist/*.whl packaging/CHANGELOG.md \
+            --verify-tag --latest --title "openslide-bin ${version}" --notes-file notes.md
