@@ -127,13 +127,16 @@ patches above.  It takes the `openslide-bin` distribution name so that
 `openslide-python` finds it, with a `+vmic` local version marking it as a
 local build and keeping it un-uploadable to PyPI.
 
-Note that `4.0.1+vmic.2` sorts *below* upstream's `4.0.1.1` under PEP 440, so
+Note that `4.0.1+vmic.mds.mdsx` sorts *below* upstream's `4.0.1.1` under PEP 440, so
 `pip install -U openslide-bin` would silently replace this build with the
 unpatched upstream wheel.  Pin it in your requirements:
 
 ```
-openslide-bin == 4.0.1+vmic.2
+openslide-bin == 4.0.1+vmic.mds.mdsx
 ```
+
+It also sorts below `4.0.1+vmic.2`, although it is newer, so an unpinned upgrade
+from that version does nothing.
 
 Installing `openslide-python` on its own will not pull in upstream
 `openslide-bin` — its only hard dependency is Pillow.
@@ -215,7 +218,7 @@ transitive shared libraries.  The result lands in
 `packaging/wheelhouse/`:
 
 ```
-openslide_bin-4.0.1+vmic.2-py3-none-manylinux_2_38_x86_64.whl
+openslide_bin-4.0.1+vmic.mds.mdsx-py3-none-manylinux_2_38_x86_64.whl
 ```
 
 ### Installing
@@ -335,16 +338,16 @@ docker run --rm -it openslide-bin-test python
 Set the version in `packaging/pyproject.toml` and
 `packaging/openslide_bin/__init__.py`, add a section to
 `packaging/CHANGELOG.md`, merge to `dev`, then tag that commit, with `-`
-where the version has `+`:
+instead of `+` and of the dots between words after it:
 
 ```
-git tag v4.0.1-vmic.2
-git push origin v4.0.1-vmic.2
+git tag v4.0.1-vmic-mds-mdsx
+git push origin v4.0.1-vmic-mds-mdsx
 ```
 
 This builds the wheel, tests it in the Docker image, pushes the image to
-`wteng27/patched_openslide:v4.0.1-vmic.2` on Docker Hub and
-`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic.2`, and creates a GitHub
+`wteng27/patched_openslide:v4.0.1-vmic-mds-mdsx` on Docker Hub and
+`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic-mds-mdsx`, and creates a GitHub
 release with the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
 
 ### Portability

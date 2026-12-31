@@ -8,7 +8,7 @@ name: Release patched openslide-bin
 
 on:
   push:
-    tags: ["v*-vmic.*"]
+    tags: ["v*-vmic*"]
   pull_request:
     branches: [dev]
 
@@ -53,8 +53,8 @@ jobs:
       - name: Check the tag matches the package version
         if: github.ref_type == 'tag'
         run: |
-          # v4.0.1-vmic.1 -> 4.0.1+vmic.1 ("+" is not allowed in image tags)
-          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/')
+          # v4.0.1-vmic-mds -> 4.0.1+vmic.mds ("+" is not allowed in image tags)
+          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/; s/-/./g')
           if ! grep -Fx "version = \"${version}\"" packaging/pyproject.toml ||
               ! grep -Fx "__version__ = '${version}'" packaging/openslide_bin/__init__.py; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match the version in packaging/"
@@ -133,7 +133,7 @@ jobs:
           path: dist
       - name: Take the release notes from packaging/CHANGELOG.md
         run: |
-          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/')
+          version=$(echo "${GITHUB_REF_NAME#v}" | sed 's/-vmic/+vmic/; s/-/./g')
           # The section from "## <version>" up to the next "## " heading.
           awk -v v="${version}" '/^## / { if (found) exit; if ($2 == v) { found = 1; next } } found' \
             packaging/CHANGELOG.md > notes.md

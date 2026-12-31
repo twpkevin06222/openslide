@@ -25,4 +25,4 @@ def _load_openslide() -> CDLL:
 
 
 libopenslide1 = _load_openslide()
-__version__ = '4.0.1+vmic.2'
+__version__ = '4.0.1+vmic.mds.mdsx'
