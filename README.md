@@ -127,12 +127,12 @@ patches above.  It takes the `openslide-bin` distribution name so that
 `openslide-python` finds it, with a `+vmic` local version marking it as a
 local build and keeping it un-uploadable to PyPI.
 
-Note that `4.0.1+vmic.1` sorts *below* upstream's `4.0.1.1` under PEP 440, so
+Note that `4.0.1+vmic.2` sorts *below* upstream's `4.0.1.1` under PEP 440, so
 `pip install -U openslide-bin` would silently replace this build with the
 unpatched upstream wheel.  Pin it in your requirements:
 
 ```
-openslide-bin == 4.0.1+vmic.1
+openslide-bin == 4.0.1+vmic.2
 ```
 
 Installing `openslide-python` on its own will not pull in upstream
@@ -212,7 +212,7 @@ transitive shared libraries.  The result lands in
 `packaging/wheelhouse/`:
 
 ```
-openslide_bin-4.0.1+vmic.1-py3-none-manylinux_2_38_x86_64.whl
+openslide_bin-4.0.1+vmic.2-py3-none-manylinux_2_38_x86_64.whl
 ```
 
 ### Installing
@@ -334,13 +334,13 @@ Set the version in `packaging/pyproject.toml` and
 where the version has `+`:
 
 ```
-git tag v4.0.1-vmic.1
-git push origin v4.0.1-vmic.1
+git tag v4.0.1-vmic.2
+git push origin v4.0.1-vmic.2
 ```
 
 This builds the wheel, tests it in the Docker image, pushes the image to
-`wteng27/patched_openslide:v4.0.1-vmic.1` on Docker Hub and
-`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic.1`, and creates a GitHub
+`wteng27/patched_openslide:v4.0.1-vmic.2` on Docker Hub and
+`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic.2`, and creates a GitHub
 release with the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
 
 ### Portability

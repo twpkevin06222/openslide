@@ -3,6 +3,12 @@
 Changes to the patched `openslide-bin` wheel. The changes in OpenSlide itself
 are in the `CHANGELOG.md` at the root of the repository.
 
+## 4.0.1+vmic.2
+
+- The Docker image is also published to GitHub Packages, as
+  `ghcr.io/twpkevin06222/patched_openslide`. The library is unchanged from
+  4.0.1+vmic.1.
+
 ## 4.0.1+vmic.1
 
 - Based on OpenSlide 4.0.1: new ARGOS AVS, Huron TIFF and Zeiss CZI support, and
