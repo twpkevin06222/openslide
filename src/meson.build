@@ -48,6 +48,7 @@ openslide_sources = files(
   'openslide-decode-dicom.c',
   'openslide-decode-jp2k.c',
   'openslide-decode-jpeg.c',
+  'openslide-decode-ole.c',
   'openslide-decode-png.c',
   'openslide-decode-sqlite.c',
   'openslide-decode-tiff.c',

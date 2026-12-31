@@ -22,28 +22,33 @@
  */
 
 /*
- * Motic (mdsx) support.  Based on the reverse engineering of the format in
- * https://github.com/openslide/openslide/pull/624 by peterchen183.
+ * Motic (mdsx, mds) support.  Based on the reverse engineering of the formats
+ * in https://github.com/openslide/openslide/pull/624 by peterchen183.
  *
- * The file is little-endian and starts with "BKIO".  At byte 84 is a
+ * Both formats have the same XML documents and JPEG tiles in a different
+ * container.  The XML is UTF-16, in some files Base64-encoded, and padded with
+ * zeros.  Levels are downsampled by 2, except that the last one is the whole
+ * slide scaled to fit one tile, so downsamples must come from the Scale
+ * element.
+ *
+ * MDSX files are little-endian and start with "BKIO".  At byte 84 is a
  * directory of 16-byte entries: a 32-bit key, 4 zero bytes, and the 32-bit
  * offset and length of a table.  A table is a 32-bit entry count, then
  * 10-byte entries: 2 zero bytes, and the 32-bit offset and length of a blob.
- *
  * The first five directory entries point to tables with a single blob, see
- * enum below.  One entry per level follows, whose table lists the JPEG tiles
- * in row-major order.  The XML blobs are UTF-16, in some files Base64-encoded,
- * and padded with zeros.
+ * enum below.  One entry per level follows, whose table lists the tiles in
+ * row-major order.
  *
- * Levels are downsampled by 2, except that the last one is the whole slide
- * scaled to fit one tile, so downsamples must come from the Scale element.
+ * MDS files are OLE compound files.  Tiles are streams named
+ * DSI0/<Scale>/<row>_<column>.
  *
- * quickhash comes from both XML blobs.  The property XML contains a GUID.
+ * quickhash comes from both XML blobs and the first tile of the last level.
  *
  */
 
 #include "openslide-private.h"
 #include "openslide-decode-jpeg.h"
+#include "openslide-decode-ole.h"
 #include "openslide-decode-xml.h"
 
 #include <glib.h>
@@ -51,6 +56,9 @@
 #include <string.h>
 
 static const char MAGIC[] = {'B', 'K', 'I', 'O'};
+
+static const char MDS_PROPERTY_XML[] = "Property";
+static const char MDS_IMAGE_XML[] = "DSI0/MoticDigitalSlideImage";
 
 #define DIRECTORY_OFFSET 84
 #define DIRECTORY_ENTRY_SIZE 16
@@ -72,8 +80,15 @@ enum {
 #define KEY_FIRST 100
 #define KEY_LEVEL 105
 
+// Part of an MDSX file, or a stream in an MDS file
+struct blob {
+  int64_t offset;
+  int64_t length;
+};
+
 struct motic_ops_data {
   char *filename;
+  struct _openslide_ole *ole;  // NULL for MDSX
 };
 
 struct level {
@@ -81,11 +96,12 @@ struct level {
   struct _openslide_grid *grid;
 
   int64_t tiles_across;
-  int64_t *tile_offsets;
+  struct blob *tiles;
 };
 
-struct blob {
-  int64_t offset;
+struct associated_image {
+  struct _openslide_associated_image base;
+  uint8_t *data;
   int64_t length;
 };
 
@@ -93,7 +109,7 @@ static void destroy_level(struct level *l) {
   if (l->grid) {
     _openslide_grid_destroy(l->grid);
   }
-  g_free(l->tile_offsets);
+  g_free(l->tiles);
   g_free(l);
 }
 OPENSLIDE_DEFINE_G_DESTROY_NOTIFY_WRAPPER(destroy_level)
@@ -101,6 +117,9 @@ OPENSLIDE_DEFINE_G_DESTROY_NOTIFY_WRAPPER(destroy_level)
 static void destroy(openslide_t *osr) {
   struct motic_ops_data *data = osr->data;
   g_free(data->filename);
+  if (data->ole) {
+    _openslide_ole_close(data->ole);
+  }
   g_free(data);
 
   for (int32_t i = 0; i < osr->level_count; i++) {
@@ -109,12 +128,42 @@ static void destroy(openslide_t *osr) {
   g_free(osr->levels);
 }
 
+// Read a blob, plus a terminating zero byte.  Check the size of the file
+// first, so an invalid length can't cause a huge allocation.
+static uint8_t *read_blob(struct _openslide_file *f,
+                          struct _openslide_ole *ole,
+                          struct blob blob,
+                          GError **err) {
+  if (ole) {
+    return _openslide_ole_read(ole, f, blob.offset, blob.length, err);
+  }
+
+  int64_t file_size = _openslide_fsize(f, err);
+  if (file_size == -1) {
+    return NULL;
+  }
+  if (blob.offset + blob.length > file_size) {
+    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                "Data at %"PRId64" with length %"PRId64" is past end of file",
+                blob.offset, blob.length);
+    return NULL;
+  }
+  g_autofree uint8_t *buf = g_malloc(blob.length + 1);
+  if (!_openslide_fseek(f, blob.offset, SEEK_SET, err) ||
+      !_openslide_fread_exact(f, buf, blob.length, err)) {
+    return NULL;
+  }
+  buf[blob.length] = 0;
+  return g_steal_pointer(&buf);
+}
+
 static bool read_tile(openslide_t *osr,
                       cairo_t *cr,
                       struct _openslide_level *level,
                       int64_t tile_col, int64_t tile_row,
                       void *arg,
                       GError **err) {
+  struct motic_ops_data *data = osr->data;
   struct level *l = (struct level *) level;
   struct _openslide_file *f = arg;
   int64_t tw = l->base.tile_w;
@@ -126,11 +175,13 @@ static bool read_tile(openslide_t *osr,
                                             level, tile_col, tile_row,
                                             &cache_entry);
   if (!tiledata) {
+    struct blob blob = l->tiles[tile_row * l->tiles_across + tile_col];
+    g_autofree uint8_t *jpeg = read_blob(f, data->ole, blob, err);
+    if (!jpeg) {
+      return false;
+    }
     g_autofree uint32_t *buf = g_new(uint32_t, tw * th);
-    if (!_openslide_jpeg_read_file(f,
-                                   l->tile_offsets[tile_row * l->tiles_across +
-                                                   tile_col],
-                                   buf, tw, th, err)) {
+    if (!_openslide_jpeg_decode_buffer(jpeg, blob.length, buf, tw, th, err)) {
       return false;
     }
 
@@ -185,6 +236,31 @@ static const struct _openslide_ops motic_ops = {
   .destroy = destroy,
 };
 
+static bool get_associated_image_data(struct _openslide_associated_image *_img,
+                                      uint32_t *dest,
+                                      GError **err) {
+  struct associated_image *img = (struct associated_image *) _img;
+  return _openslide_jpeg_decode_buffer(img->data, img->length, dest,
+                                       img->base.w, img->base.h, err);
+}
+
+static void destroy_associated_image(struct _openslide_associated_image *_img) {
+  struct associated_image *img = (struct associated_image *) _img;
+  g_free(img->data);
+  g_free(img);
+}
+
+static const struct _openslide_associated_image_ops motic_associated_ops = {
+  .get_argb_data = get_associated_image_data,
+  .destroy = destroy_associated_image,
+};
+
+static uint32_t get_uint32(const uint8_t *buf) {
+  uint32_t value;
+  memcpy(&value, buf, sizeof(value));
+  return GUINT32_FROM_LE(value);
+}
+
 static bool motic_mdsx_detect(const char *filename,
                               struct _openslide_tifflike *tl,
                               GError **err) {
@@ -211,36 +287,7 @@ static bool motic_mdsx_detect(const char *filename,
   return true;
 }
 
-static uint32_t get_uint32(const uint8_t *buf) {
-  uint32_t value;
-  memcpy(&value, buf, sizeof(value));
-  return GUINT32_FROM_LE(value);
-}
-
-// Read part of the file, plus a terminating zero byte.  Check the size of the
-// file first, so an invalid length can't cause a huge allocation.
-static uint8_t *read_blob(struct _openslide_file *f, struct blob blob,
-                          GError **err) {
-  int64_t file_size = _openslide_fsize(f, err);
-  if (file_size == -1) {
-    return NULL;
-  }
-  if (blob.offset + blob.length > file_size) {
-    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
-                "Data at %"PRId64" with length %"PRId64" is past end of file",
-                blob.offset, blob.length);
-    return NULL;
-  }
-  g_autofree uint8_t *buf = g_malloc(blob.length + 1);
-  if (!_openslide_fseek(f, blob.offset, SEEK_SET, err) ||
-      !_openslide_fread_exact(f, buf, blob.length, err)) {
-    return NULL;
-  }
-  buf[blob.length] = 0;
-  return g_steal_pointer(&buf);
-}
-
-// Read the table for a directory entry
+// Read the table for an MDSX directory entry
 static struct blob *read_table(struct _openslide_file *f,
                                int64_t index, uint32_t key,
                                int64_t *count,
@@ -249,7 +296,7 @@ static struct blob *read_table(struct _openslide_file *f,
     .offset = DIRECTORY_OFFSET + index * DIRECTORY_ENTRY_SIZE,
     .length = DIRECTORY_ENTRY_SIZE,
   };
-  g_autofree uint8_t *entry = read_blob(f, entry_blob, err);
+  g_autofree uint8_t *entry = read_blob(f, NULL, entry_blob, err);
   if (!entry) {
     g_prefix_error(err, "Reading directory: ");
     return NULL;
@@ -264,7 +311,7 @@ static struct blob *read_table(struct _openslide_file *f,
     .offset = get_uint32(entry + 8),
     .length = get_uint32(entry + 12),
   };
-  g_autofree uint8_t *table = read_blob(f, table_blob, err);
+  g_autofree uint8_t *table = read_blob(f, NULL, table_blob, err);
   if (!table) {
     g_prefix_error(err, "Reading table %"PRId64": ", index);
     return NULL;
@@ -293,7 +340,7 @@ static struct blob *read_table(struct _openslide_file *f,
   return g_steal_pointer(&blobs);
 }
 
-// Get the only blob of one of the first directory entries
+// Get the only blob of one of the first MDSX directory entries
 static bool get_single_blob(struct _openslide_file *f, int64_t index,
                             struct blob *blob, GError **err) {
   int64_t count;
@@ -306,19 +353,17 @@ static bool get_single_blob(struct _openslide_file *f, int64_t index,
   return true;
 }
 
-static xmlDoc *read_xml(struct _openslide_file *f, int64_t index,
+static xmlDoc *read_xml(struct _openslide_file *f,
+                        struct _openslide_ole *ole,
+                        struct blob blob,
                         struct _openslide_hash *quickhash1,
                         GError **err) {
-  struct blob blob;
-  if (!get_single_blob(f, index, &blob, err)) {
-    return NULL;
-  }
   if (blob.length > MAX_XML_SIZE) {
     g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
                 "XML too large: %"PRId64" bytes", blob.length);
     return NULL;
   }
-  g_autofree uint8_t *buf = read_blob(f, blob, err);
+  g_autofree uint8_t *buf = read_blob(f, ole, blob, err);
   if (!buf) {
     g_prefix_error(err, "Reading XML: ");
     return NULL;
@@ -390,8 +435,53 @@ static bool get_positive_level_prop(openslide_t *osr,
   return get_positive_prop(osr, key, result, err);
 }
 
+// Get the tiles of an MDS level
+static struct blob *find_tiles(struct _openslide_ole *ole, const char *scale,
+                               int64_t tiles_across, int64_t tiles_down,
+                               GError **err) {
+  // not allocated in advance, because the tile count may be invalid
+  g_autoptr(GArray) tiles = g_array_new(false, false, sizeof(struct blob));
+  for (int64_t row = 0; row < tiles_down; row++) {
+    for (int64_t col = 0; col < tiles_across; col++) {
+      g_autofree char *path =
+        g_strdup_printf("DSI0/%s/%04"PRId64"_%04"PRId64, scale, row, col);
+      struct blob blob;
+      if (!_openslide_ole_find(ole, path, &blob.offset, &blob.length)) {
+        g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                    "Couldn't find tile %s", path);
+        return NULL;
+      }
+      g_array_append_val(tiles, blob);
+    }
+  }
+  return (struct blob *) (void *) g_array_free(g_steal_pointer(&tiles), false);
+}
+
+// Get the tiles of an MDSX level
+static struct blob *read_tiles(struct _openslide_file *f, int64_t level_num,
+                               int64_t tiles_across, int64_t tiles_down,
+                               GError **err) {
+  int64_t count;
+  g_autofree struct blob *tiles =
+    read_table(f, DIR_LEVEL0 + level_num,
+               KEY_LEVEL | ((uint32_t) level_num << 16), &count, err);
+  if (!tiles) {
+    return NULL;
+  }
+  // both are 32-bit
+  if (tiles_across * tiles_down != count) {
+    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                "Level %"PRId64" has %"PRId64" tiles, expected "
+                "%"PRId64"x%"PRId64,
+                level_num, count, tiles_across, tiles_down);
+    return NULL;
+  }
+  return g_steal_pointer(&tiles);
+}
+
 static struct level *create_level(openslide_t *osr,
                                   struct _openslide_file *f,
+                                  struct _openslide_ole *ole,
                                   int64_t level_num,
                                   int64_t base_w, int64_t base_h,
                                   int64_t tile_w, int64_t tile_h,
@@ -412,20 +502,10 @@ static struct level *create_level(openslide_t *osr,
     return NULL;
   }
 
-  int64_t count;
-  g_autofree struct blob *tiles =
-    read_table(f, DIR_LEVEL0 + level_num,
-               KEY_LEVEL | ((uint32_t) level_num << 16), &count, err);
+  g_autofree struct blob *tiles = ole ?
+    find_tiles(ole, scale_str, tiles_across, tiles_down, err) :
+    read_tiles(f, level_num, tiles_across, tiles_down, err);
   if (!tiles) {
-    return NULL;
-  }
-  // avoid overflow in the multiplication
-  if (tiles_across > count || tiles_down > count ||
-      tiles_across * tiles_down != count) {
-    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
-                "Level %"PRId64" has %"PRId64" tiles, expected "
-                "%"PRId64"x%"PRId64,
-                level_num, count, tiles_across, tiles_down);
     return NULL;
   }
 
@@ -436,53 +516,65 @@ static struct level *create_level(openslide_t *osr,
   l->base.tile_w = tile_w;
   l->base.tile_h = tile_h;
   l->tiles_across = tiles_across;
-  l->tile_offsets = g_new(int64_t, count);
   l->grid = _openslide_grid_create_simple(osr,
                                           tiles_across, tiles_down,
                                           tile_w, tile_h,
                                           read_tile);
-  for (int64_t i = 0; i < count; i++) {
-    l->tile_offsets[i] = tiles[i].offset;
+  for (int64_t i = 0; i < tiles_across * tiles_down; i++) {
     if (!tiles[i].length) {
       _openslide_grid_simple_set_missing(l->grid,
                                          i % tiles_across, i / tiles_across);
     }
   }
+  l->tiles = g_steal_pointer(&tiles);
   return l;
 }
 
-static bool add_associated_image(openslide_t *osr, const char *filename,
+static bool add_associated_image(openslide_t *osr, const char *name,
                                  struct _openslide_file *f,
-                                 int64_t index, const char *name,
+                                 struct _openslide_ole *ole,
+                                 struct blob blob,
                                  GError **err) {
-  struct blob blob;
-  if (!get_single_blob(f, index, &blob, err)) {
+  // optional
+  if (!blob.length) {
+    return true;
+  }
+
+  g_autofree uint8_t *data = read_blob(f, ole, blob, err);
+  int32_t w, h;
+  if (!data ||
+      !_openslide_jpeg_decode_buffer_dimensions(data, blob.length,
+                                                &w, &h, err)) {
+    g_prefix_error(err, "Can't read %s associated image: ", name);
     return false;
   }
-  // optional
-  return !blob.length ||
-         _openslide_jpeg_add_associated_image(osr, name, filename,
-                                              blob.offset, err);
+  struct associated_image *img = g_new0(struct associated_image, 1);
+  img->base.ops = &motic_associated_ops;
+  img->base.w = w;
+  img->base.h = h;
+  img->data = g_steal_pointer(&data);
+  img->length = blob.length;
+  g_hash_table_insert(osr->associated_images, g_strdup(name), img);
+  return true;
 }
 
-static bool motic_mdsx_open(openslide_t *osr, const char *filename,
-                            struct _openslide_tifflike *tl G_GNUC_UNUSED,
-                            struct _openslide_hash *quickhash1,
-                            GError **err) {
-  g_autoptr(_openslide_file) f = _openslide_fopen(filename, err);
-  if (!f) {
-    return false;
-  }
-
+// Open a slide in either container.  Takes ownership of ole on success.
+static bool open_slide(openslide_t *osr, const char *filename,
+                       struct _openslide_file *f,
+                       struct _openslide_ole *ole,
+                       struct blob property_xml, struct blob image_xml,
+                       struct blob macro, struct blob label,
+                       struct _openslide_hash *quickhash1,
+                       GError **err) {
   // vendor properties
   g_autoptr(xmlDoc) property_doc =
-    read_xml(f, DIR_PROPERTY_XML, quickhash1, err);
+    read_xml(f, ole, property_xml, quickhash1, err);
   if (!property_doc) {
     return false;
   }
   add_properties(osr, xmlDocGetRootElement(property_doc), "motic");
 
-  g_autoptr(xmlDoc) image_doc = read_xml(f, DIR_IMAGE_XML, quickhash1, err);
+  g_autoptr(xmlDoc) image_doc = read_xml(f, ole, image_xml, quickhash1, err);
   if (!image_doc) {
     return false;
   }
@@ -532,23 +624,32 @@ static bool motic_mdsx_open(openslide_t *osr, const char *filename,
   g_autoptr(GPtrArray) level_array =
     g_ptr_array_new_with_free_func(OPENSLIDE_G_DESTROY_NOTIFY_WRAPPER(destroy_level));
   for (int64_t i = 0; i < level_count; i++) {
-    struct level *l = create_level(osr, f, i, base_w, base_h, tile_w, tile_h,
-                                   err);
+    struct level *l = create_level(osr, f, ole, i, base_w, base_h,
+                                   tile_w, tile_h, err);
     if (!l) {
       return false;
     }
     g_ptr_array_add(level_array, l);
   }
 
+  // the XML in MDS files has nothing unique, so also hash some pixels
+  struct level *last = level_array->pdata[level_array->len - 1];
+  g_autofree uint8_t *tile = read_blob(f, ole, last->tiles[0], err);
+  if (!tile) {
+    return false;
+  }
+  _openslide_hash_data(quickhash1, tile, last->tiles[0].length);
+
   // associated images
-  if (!add_associated_image(osr, filename, f, DIR_MACRO, "macro", err) ||
-      !add_associated_image(osr, filename, f, DIR_LABEL, "label", err)) {
+  if (!add_associated_image(osr, "macro", f, ole, macro, err) ||
+      !add_associated_image(osr, "label", f, ole, label, err)) {
     return false;
   }
 
   // store osr data
   struct motic_ops_data *data = g_new0(struct motic_ops_data, 1);
   data->filename = g_strdup(filename);
+  data->ole = ole;
 
   g_assert(osr->data == NULL);
   g_assert(osr->levels == NULL);
@@ -559,6 +660,94 @@ static bool motic_mdsx_open(openslide_t *osr, const char *filename,
   osr->ops = &motic_ops;
   return true;
 }
+
+static bool motic_mdsx_open(openslide_t *osr, const char *filename,
+                            struct _openslide_tifflike *tl G_GNUC_UNUSED,
+                            struct _openslide_hash *quickhash1,
+                            GError **err) {
+  g_autoptr(_openslide_file) f = _openslide_fopen(filename, err);
+  if (!f) {
+    return false;
+  }
+  struct blob property_xml, image_xml, macro, label;
+  return get_single_blob(f, DIR_PROPERTY_XML, &property_xml, err) &&
+         get_single_blob(f, DIR_IMAGE_XML, &image_xml, err) &&
+         get_single_blob(f, DIR_MACRO, &macro, err) &&
+         get_single_blob(f, DIR_LABEL, &label, err) &&
+         open_slide(osr, filename, f, NULL,
+                    property_xml, image_xml, macro, label, quickhash1, err);
+}
+
+static bool motic_mds_detect(const char *filename,
+                             struct _openslide_tifflike *tl,
+                             GError **err) {
+  // reject TIFFs
+  if (tl) {
+    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                "Is a TIFF file");
+    return false;
+  }
+
+  g_autoptr(_openslide_file) f = _openslide_fopen(filename, err);
+  if (!f) {
+    return false;
+  }
+  g_autoptr(_openslide_ole) ole = _openslide_ole_open(f, err);
+  if (!ole) {
+    return false;
+  }
+  // many other formats are OLE compound files
+  struct blob blob;
+  if (!_openslide_ole_find(ole, MDS_IMAGE_XML, &blob.offset, &blob.length)) {
+    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                "Not a Motic MDS file");
+    return false;
+  }
+  return true;
+}
+
+static bool motic_mds_open(openslide_t *osr, const char *filename,
+                           struct _openslide_tifflike *tl G_GNUC_UNUSED,
+                           struct _openslide_hash *quickhash1,
+                           GError **err) {
+  g_autoptr(_openslide_file) f = _openslide_fopen(filename, err);
+  if (!f) {
+    return false;
+  }
+  g_autoptr(_openslide_ole) ole = _openslide_ole_open(f, err);
+  if (!ole) {
+    return false;
+  }
+  struct blob property_xml, image_xml;
+  if (!_openslide_ole_find(ole, MDS_PROPERTY_XML,
+                           &property_xml.offset, &property_xml.length) ||
+      !_openslide_ole_find(ole, MDS_IMAGE_XML,
+                           &image_xml.offset, &image_xml.length)) {
+    g_set_error(err, OPENSLIDE_ERROR, OPENSLIDE_ERROR_FAILED,
+                "Couldn't find XML streams");
+    return false;
+  }
+  // optional
+  struct blob macro = {0};
+  struct blob label = {0};
+  _openslide_ole_find(ole, "Macro", &macro.offset, &macro.length);
+  _openslide_ole_find(ole, "Label", &label.offset, &label.length);
+
+  if (!open_slide(osr, filename, f, ole,
+                  property_xml, image_xml, macro, label, quickhash1, err)) {
+    return false;
+  }
+  // now owned by osr
+  g_steal_pointer(&ole);
+  return true;
+}
+
+const struct _openslide_format _openslide_format_motic_mds = {
+  .name = "motic-mds",
+  .vendor = "motic",
+  .detect = motic_mds_detect,
+  .open = motic_mds_open,
+};
 
 const struct _openslide_format _openslide_format_motic_mdsx = {
   .name = "motic-mdsx",

@@ -234,65 +234,17 @@ def test_vmic(tmp_path):
         assert max(high for _, high in diff.getextrema()) < 16
 
 
-@pytest.mark.parametrize("encode", [bytes, base64.b64encode], ids=["plain", "base64"])
-def test_motic(tmp_path, encode):
-    """There is no public Motic MDSX slide, so generate one."""
-    size, tile = (600, 400), 256
-    source = Image.radial_gradient("L").resize(size).convert("RGB")
-    # The last level is scaled to fit one tile, not by a power of 2.
-    scales = (1, 0.5, 0.426667)
-    levels, layers = [], ""
-    for n, scale in enumerate(scales):
-        w, h = round(size[0] * scale), round(size[1] * scale)
-        cols, rows = -(-w // tile), -(-h // tile)
-        padded = Image.new("RGB", (cols * tile, rows * tile), "white")
-        padded.paste(source.resize((w, h)))
-        levels.append(
-            [
-                _jpeg(padded.crop((x, y, x + tile, y + tile)))
-                for y in range(0, rows * tile, tile)
-                for x in range(0, cols * tile, tile)
-            ]
-        )
-        layers += (
-            f'<Layer{n}><Rows value="{rows}"/><Cols value="{cols}"/>'
-            f'<Scale value="{scale:.6f}"/></Layer{n}>'
-        )
-
-    def xml(body):
-        text = f'<?xml version="1.0" encoding="utf-16" ?>{body}\r\n'
-        return encode(text.encode("utf-16-le") + bytes(64))
-
+def _write_mdsx(path, levels, xmls, images):
+    """levels: [(scale, {(row, column): JPEG})]"""
     tables = [
-        [xml("<MoticDigitalSlide/>")],
-        [
-            xml(
-                '<Property><ScanObjective value="40"/><Scale value="0.25"/>'
-                '<Barcode value="B1"/><scan.ScanPath value="D:\\\u5207\u7247.mdsx"/>'
-                "</Property>"
-            )
-        ],
-        [_jpeg(source.resize((60, 40)))],
-        [_jpeg(source.resize((30, 20)))],
-        [
-            xml(
-                "<MoticDigitalSlideImage><Property/><ImageMatrix>"
-                f'<Width value="{size[0]}"/><Height value="{size[1]}"/>'
-                f'<CellWidth value="{tile}"/><CellHeight value="{tile}"/>'
-                f'<LayerCount value="{len(scales)}"/>{layers}'
-                "</ImageMatrix></MoticDigitalSlideImage>"
-            )
-        ],
-        *levels,
+        [b"<\0"],
+        [xmls["Property"]],
+        [images["Macro"]],
+        [images["Label"]],
+        [xmls["DSI0/MoticDigitalSlideImage"]],
+        *(list(tiles.values()) for _, tiles in levels),
     ]
-    keys = [
-        100,
-        101,
-        102,
-        103,
-        104,
-        *(105 | n << 16 for n in range(len(levels))),
-    ]
+    keys = [*range(100, 105), *(105 | n << 16 for n in range(len(levels)))]
     table_offset = 84 + 16 * len(tables)
     blob_offset = table_offset + sum(4 + 10 * len(t) for t in tables)
     directory = table_data = blob_data = b""
@@ -306,8 +258,147 @@ def test_motic(tmp_path, encode):
                 "<HII", 0, blob_offset + len(blob_data), len(blob)
             )
             blob_data += blob
-    path = tmp_path / "slide.mdsx"
     path.write_bytes(b"BKIO".ljust(84, b"\0") + directory + table_data + blob_data)
+
+
+def _write_mds(path, levels, xmls, images):
+    """Write an OLE compound file."""
+    end, none = 0xFFFFFFFE, 0xFFFFFFFF
+    streams = {**xmls, **images}
+    for scale, tiles in levels:
+        for (row, col), jpeg in tiles.items():
+            streams[f"DSI0/{scale}/{row:04}_{col:04}"] = jpeg
+
+    def add(data, table, blob, size):
+        """Append blob to data in sectors, and return the first sector."""
+        first = len(table)
+        count = -(-len(blob) // size)
+        table += [*range(first + 1, first + count), end]
+        data += blob.ljust(count * size, b"\0")
+        return first
+
+    data, fat, mini, mini_fat = bytearray(), [], bytearray(), []
+    # entries: [name, type, child, next sibling, first sector, size]
+    entries = [["Root Entry", 5, none, none, 0, 0]]
+    storages = {"": 0}
+
+    def add_entry(entry_path, kind, start=0, size=0):
+        parent, _, name = entry_path.rpartition("/")
+        if parent not in storages:
+            add_entry(parent, 1)
+        siblings = entries[storages[parent]]
+        entries.append([name, kind, none, siblings[2], start, size])
+        siblings[2] = len(entries) - 1
+        if kind == 1:
+            storages[entry_path] = len(entries) - 1
+
+    for name, blob in streams.items():
+        if len(blob) < 4096:
+            start = add(mini, mini_fat, blob, 64)
+        else:
+            start = add(data, fat, blob, 512)
+        add_entry(name, 2, start, len(blob))
+    assert mini and data  # both kinds are tested
+    entries[0][4:] = add(data, fat, mini, 512), len(mini)
+    directory = b"".join(
+        struct.pack(
+            "<64sHBB3I36xIQ",
+            name.encode("utf-16-le"),
+            2 * len(name) + 2,
+            kind,
+            1,
+            none,
+            sibling,
+            child,
+            start,
+            size,
+        )
+        for name, kind, child, sibling, start, size in entries
+    )
+    dir_start = add(data, fat, directory, 512)
+    mini_fat_start = add(data, fat, struct.pack(f"<{len(mini_fat)}I", *mini_fat), 512)
+    fat_start = len(fat)
+    fat_sectors = -(-fat_start // 127)
+    fat += [0xFFFFFFFD] * fat_sectors
+    fat += [none] * (fat_sectors * 128 - len(fat))
+    header = struct.pack(
+        "<8s16x5H6x10I",
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        *(0x3E, 3, 0xFFFE, 9, 6),
+        *(0, fat_sectors, dir_start, 0, 4096),
+        *(mini_fat_start, -(-len(mini_fat) // 128), end, 0, fat_start),
+    )
+    header += b"".join(
+        struct.pack("<I", fat_start + n if n < fat_sectors else none)
+        for n in range(1, 109)
+    )
+    path.write_bytes(header + data + struct.pack(f"<{len(fat)}I", *fat))
+
+
+@pytest.mark.parametrize(
+    "write, encode",
+    [
+        (_write_mdsx, bytes),
+        (_write_mdsx, base64.b64encode),
+        (_write_mds, bytes),
+    ],
+    ids=["mdsx", "mdsx-base64", "mds"],
+)
+def test_motic(tmp_path, write, encode):
+    """There are no public Motic slides, so generate them."""
+    size, tile = (600, 400), 256
+    source = Image.radial_gradient("L").resize(size).convert("RGB")
+    # The last level is scaled to fit one tile, not by a power of 2.
+    scales = (1, 0.5, 0.426667)
+    levels, layers = [], ""
+    for n, scale in enumerate(scales):
+        w, h = round(size[0] * scale), round(size[1] * scale)
+        cols, rows = -(-w // tile), -(-h // tile)
+        padded = Image.new("RGB", (cols * tile, rows * tile), "white")
+        padded.paste(source.resize((w, h)))
+        levels.append(
+            (
+                f"{scale:.6f}",
+                {
+                    (y, x): _jpeg(
+                        padded.crop(
+                            (x * tile, y * tile, (x + 1) * tile, (y + 1) * tile)
+                        )
+                    )
+                    for y in range(rows)
+                    for x in range(cols)
+                },
+            )
+        )
+        layers += (
+            f'<Layer{n}><Rows value="{rows}"/><Cols value="{cols}"/>'
+            f'<Scale value="{scale:.6f}"/></Layer{n}>'
+        )
+
+    def xml(body):
+        text = f'<?xml version="1.0" encoding="utf-16" ?>{body}\r\n'
+        return encode(text.encode("utf-16-le") + bytes(64))
+
+    xmls = {
+        "Property": xml(
+            '<Property><ScanObjective value="40"/><Scale value="0.25"/>'
+            '<Barcode value="B1"/><scan.ScanPath value="D:\\\u5207\u7247.mdsx"/>'
+            "</Property>"
+        ),
+        "DSI0/MoticDigitalSlideImage": xml(
+            "<MoticDigitalSlideImage><Property/><ImageMatrix>"
+            f'<Width value="{size[0]}"/><Height value="{size[1]}"/>'
+            f'<CellWidth value="{tile}"/><CellHeight value="{tile}"/>'
+            f'<LayerCount value="{len(scales)}"/>{layers}'
+            "</ImageMatrix></MoticDigitalSlideImage>"
+        ),
+    }
+    images = {
+        "Macro": _jpeg(source.resize((60, 40))),
+        "Label": _jpeg(source.resize((30, 20))),
+    }
+    path = tmp_path / "slide"
+    write(path, levels, xmls, images)
 
     with OpenSlide(path) as slide:
         props = slide.properties
