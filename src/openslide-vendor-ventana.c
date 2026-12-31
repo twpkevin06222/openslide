@@ -789,7 +789,7 @@ static struct _openslide_grid *create_bif_grid(openslide_t *osr,
     double area_offset_y = area->y - (area->start_row * bif->tile_advance_y + slide_start_y);
 
     // cumulative offset_y for each column
-    double offset_ys[area->tiles_across];
+    g_autofree double *offset_ys = g_new(double, area->tiles_across);
     for (int64_t col = 0; col < area->tiles_across; col++) {
       offset_ys[col] = area_offset_y;
     }
