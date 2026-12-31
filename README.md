@@ -339,8 +339,9 @@ git push origin v4.0.1-vmic.1
 ```
 
 This builds the wheel, tests it in the Docker image, pushes the image to
-`wteng27/patched_openslide:v4.0.1-vmic.1`, and creates a GitHub release with
-the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
+`wteng27/patched_openslide:v4.0.1-vmic.1` on Docker Hub and
+`ghcr.io/twpkevin06222/patched_openslide:v4.0.1-vmic.1`, and creates a GitHub
+release with the wheel.  It needs a `DOCKERHUB_TOKEN` repository secret.
 
 ### Portability
 
